@@ -13,13 +13,7 @@ local TICK = 0.10              -- comfortably above the handheld's ~0.02 s floor
 
 local SPEED_STEPS = {0.5, 0.65, 0.8, 1.0, 1.3, 1.7}
 local SPEED_NAMES = {"slowest", "slower", "slow", "normal", "fast", "fastest"}
-local speedIdx = 3             -- start slow; + and - change it in play
-
--- The handheld repeats a held key, and there is no key-release event to tell
--- us when to stop, so a single long press used to fling a piece across the
--- well.  These gaps are the least time that must pass before another move of
--- the same kind is accepted, in milliseconds.
-local GAP_MOVE, GAP_ROT, GAP_SOFT = 95, 140, 70
+local speedIdx = 4             -- 1.0: the pace this played well at
 
 -- Pace by the clock rather than by counting ticks, so the fall speed does not
 -- depend on the timer firing exactly when asked.  The counter is accurate to
@@ -54,12 +48,6 @@ local function elapsed()
     return mul * scale
 end
 
-local lastMove, lastRot, lastSoft = -9999, -9999, -9999
-local function gate(stamp, gap)
-    local t = nowMs()
-    if t - stamp < gap then return nil end
-    return t
-end
 
 local SHAPES = {
     {name = "I", rgb = { 80, 210, 230}, grid = {"....", "XXXX", "....", "...."}},
@@ -160,9 +148,9 @@ local function clearLines()
     return cleared
 end
 
--- ticks of fall per row at speed 1.0: a row every 1.3 s on level one
+-- ticks of fall per row at speed 1.0: a row every 0.8 s on level one
 local function gravityTicks()
-    local n = 13 - level
+    local n = 9 - level
     if n < 2 then n = 2 end
     return n
 end
@@ -326,28 +314,12 @@ function on.paint(gc)
     end
 end
 
-function on.arrowLeft()
-    local t = gate(lastMove, GAP_MOVE)
-    if t then lastMove = t; tryMove(-1, 0) end
-    platform.window:invalidate()
-end
-
-function on.arrowRight()
-    local t = gate(lastMove, GAP_MOVE)
-    if t then lastMove = t; tryMove(1, 0) end
-    platform.window:invalidate()
-end
-
-function on.arrowUp()
-    local t = gate(lastRot, GAP_ROT)
-    if t then lastRot = t; tryRotate() end
-    platform.window:invalidate()
-end
+function on.arrowLeft()  tryMove(-1, 0); platform.window:invalidate() end
+function on.arrowRight() tryMove(1, 0);  platform.window:invalidate() end
+function on.arrowUp()    tryRotate();    platform.window:invalidate() end
 
 function on.arrowDown()
-    local t = gate(lastSoft, GAP_SOFT)
-    if t and state == "play" then
-        lastSoft = t
+    if state == "play" then
         if tryMove(0, 1) then score = score + 1 else settle() end
         gravity = 0
     end
