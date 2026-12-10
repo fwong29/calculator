@@ -1,0 +1,4 @@
+# Reading Word .docx equations
+lxml>=4.9
+# 3DES, used by the .tns container encryption
+cryptography>=41
