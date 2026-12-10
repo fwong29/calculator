@@ -7,7 +7,15 @@ import unittest
 from nspiremath import tns
 from nspiremath._docxml import DOCUMENT_XML
 
-SAMPLE_XML = tns.build_script_problem("x = 1\nprint(x)\n")
+# A plain-XML fixture for the packer/codec tests.  (The page builders emit
+# TI's tokenised bytes instead -- see TestBuilders.)
+SAMPLE_XML = (
+    '<prob xmlns="urn:TI.Problem" ver="1.0" pbname=""><sym></sym>'
+    '<card clay="0"><isDummyCard>0</isDummyCard><flag>0</flag>'
+    '<wdgt ver="1.0"><sc:script version="512" id="0">'
+    "<![CDATA[x = 1\nprint(x)\n]]>"
+    "</sc:script></wdgt></card></prob>"
+)
 
 
 class TestPacking(unittest.TestCase):
@@ -34,18 +42,42 @@ class TestPacking(unittest.TestCase):
             tns.pack_xml("<nope></nope>")
 
     def test_unicode_survives(self):
-        glyphs = "∫∑∏√πθ≤∞ℯⅈ"
-        xml = tns.build_script_problem('s = "%s"\n' % glyphs)
+        glyphs = "\u222b\u2211\u220f\u221a\u03c0\u03b8\u2264\u221e\u212f\u2148"
+        xml = SAMPLE_XML.replace("x = 1", "s = '" + glyphs + "'")
         self.assertEqual(tns.unpack_xml(tns.pack_xml(xml)), xml)
 
     def test_astral_plane(self):
-        xml = tns.build_script_problem('s = "\U0001d400"\n')
+        xml = SAMPLE_XML.replace("x = 1", "s = '\U0001d400'")
         self.assertEqual(tns.unpack_xml(tns.pack_xml(xml)), xml)
 
     def test_cdata_terminator_is_split(self):
-        xml = tns.build_script_problem("a = 1 --]]> trailing\n")
-        self.assertEqual(xml.count("<![CDATA["), 2)
-        self.assertEqual(tns.unpack_xml(tns.pack_xml(xml)), xml)
+        packed = tns.build_script_problem("a = 1 --]]> trailing\n")
+        self.assertEqual(packed.count(b"<![CDATA["), 2)
+
+
+class TestBuilders(unittest.TestCase):
+    """The page builders must reproduce Luna's verified byte sequences."""
+
+    def test_script_problem_uses_the_verified_header(self):
+        from nspiremath._headers import LUA_FOOTER, LUA_HEADER
+        out = tns.build_script_problem("x = 1\n")
+        self.assertTrue(out.startswith(LUA_HEADER))
+        self.assertTrue(out.endswith(LUA_FOOTER))
+        self.assertIn(b"x = 1", out)
+
+    def test_script_problem_keeps_utf8(self):
+        out = tns.build_script_problem("s = '\u222b\u03c0'\n")
+        self.assertIn("\u222b\u03c0".encode("utf-8"), out)
+
+    def test_python_problem(self):
+        out = tns.build_python_problem("notes.py")
+        self.assertTrue(out.startswith(b"TIXC0100-1.0?>"))
+        self.assertIn(b"notes.py", out)
+        self.assertIn(b"TI.PythonEditor", out)
+
+    def test_python_name_length_limit(self):
+        with self.assertRaises(ValueError):
+            tns.build_python_problem("x" * 241 + ".py")
 
 
 class TestCrypto(unittest.TestCase):
@@ -73,7 +105,7 @@ class TestContainer(unittest.TestCase):
         members = tns.read_tns(p)
         self.assertIn("Document.xml", members)
         self.assertIn("Problem1.xml", members)
-        self.assertIn("urn:TI.ScriptApp", members["Problem1.xml"])
+        self.assertIn("sc:script", members["Problem1.xml"])
         self.assertIn("∫", members["Problem1.xml"])
 
     def test_python_tns(self):
@@ -81,7 +113,7 @@ class TestContainer(unittest.TestCase):
         tns.write_python_tns(p, "notes.py", "print('hi')\n")
         members = tns.read_tns(p)
         self.assertIn("notes.py", members)
-        self.assertIn("urn:TI.PythonEditor", members["Problem1.xml"])
+        self.assertIn("TI.PythonEditor", members["Problem1.xml"])
 
     def test_document_xml_is_stored_verbatim(self):
         p = os.path.join(self.dir, "c.tns")

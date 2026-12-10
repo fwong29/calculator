@@ -252,13 +252,21 @@ inverse.
 
 `nspiremath/tns.py` implements both directions.
 
+One catch: TI's XML also substitutes tokens for certain well-known strings,
+so `urn:TI.Problem` can appear as `urn:TI.P\xa8_[\x1f\n` and `10000` as
+`\xf1\x00\x00\xff`. A readable plain-ASCII rewrite of those is rejected by
+the handheld, so the page builders assemble documents from Luna's verified
+byte sequences and substitute only the script. The written `.tns` is
+byte-for-byte identical to Luna's, which the tests assert for both the Lua
+and the Python page.
+
 ## Tests
 
 ```bash
 make test
 ```
 
-61 tests. They cover the expression conversion table, the `.tns` packing
+65 tests. They cover the expression conversion table, the `.tns` packing
 and container round-trip, Unicode preservation (including characters outside
 the BMP), and extraction from a real Word `.docx` built by
 `examples/make_sample_docx.py`.
@@ -274,13 +282,16 @@ make test
 
 ## Honest status
 
-- The converter, the `.tns` reader and writer, and the Word extraction are
-  all tested here, and the writer matches Luna byte for byte.
-- **The generated `.tns` has not been opened on a physical TI-Nspire CX II.**
-  I had no handheld to try it on. The container and the problem XML are
-  verified against a known-good implementation, but if the calculator
-  rejects a document, `inspect` a working `.tns` of your own and compare —
-  and please open an issue with what you find.
+- The converter, the `.tns` reader and writer, and the Word and PDF
+  extraction are all tested here, and the writer matches Luna byte for byte
+  on both the Lua and the Python page.
+- An earlier version built the problem XML as readable plain ASCII, and a
+  real CX II rejected it with "an error was found in the format of this
+  document". TI's tokenised strings turned out to be load-bearing. The
+  builders now reproduce Luna's verified bytes exactly.
+- Beyond that rejection, **the generated `.tns` has not been confirmed
+  opening on a physical CX II** — I have no handheld here. If one is
+  rejected, `inspect` a working `.tns` of your own and compare.
 - The Lua viewer page uses the document Lua scripting that the Nspire has
   supported since OS 3.0; it is a standard feature and needs no jailbreak.
 

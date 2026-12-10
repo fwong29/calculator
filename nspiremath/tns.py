@@ -260,7 +260,37 @@ def unpack_xml(buf: bytes) -> str:
                 next_id += 1
             continue
         chars.append(ch)
-    return "".join(chars)
+    return _repair_cdata("".join(chars))
+
+
+def _repair_cdata(text: str) -> str:
+    """Re-decode CDATA bodies as UTF-8.
+
+    Outside CDATA the bytes use TI's escape encoding, but a Lua or Python
+    payload is embedded as raw UTF-8, so those bytes arrive here one-to-one
+    as Latin-1 characters.  Turn them back into real text.
+    """
+    out = []
+    pos = 0
+    while True:
+        start = text.find("<![CDATA[", pos)
+        if start < 0:
+            out.append(text[pos:])
+            break
+        end = text.find("]]>", start)
+        if end < 0:
+            out.append(text[pos:])
+            break
+        body = text[start + 9:end]
+        try:
+            fixed = body.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            fixed = body
+        out.append(text[pos:start + 9])
+        out.append(fixed)
+        out.append("]]>")
+        pos = end + 3
+    return "".join(out)
 
 
 # --- container -------------------------------------------------------------
@@ -269,6 +299,20 @@ _LOCAL_MAGIC_FIRST = b"*TIM" + b"LP"   # 0x4D49542A LE + 0x504C LE
 _LOCAL_MAGIC_STD = b"PK\x03\x04"
 _CENTRAL_MAGIC = b"PK\x01\x02"
 _END_MAGIC = b"TIPD"                      # 0x44504954 LE
+
+
+# zlib's detect_data_type: a stream is binary if it contains any of these
+# control characters, text if it has tab/LF/CR or any byte above 31.
+_BINARY_CTRL = frozenset(n for n in range(32) if (0xF3FFC07F >> n) & 1)
+
+
+def _zlib_is_text(data: bytes) -> bool:
+    present = set(data)
+    if present & _BINARY_CTRL:
+        return False
+    if present & {9, 10, 13}:
+        return True
+    return any(b >= 32 for b in present)
 
 
 def _dos_date() -> int:
@@ -320,8 +364,10 @@ def write_tns(path: str, members: List[Tuple[str, object]], tiversion: int = 0x0
         if method == 0x0008:
             co = zlib.compressobj(6, zlib.DEFLATED, -15)
             payload = co.compress(data) + co.flush()
+            internal_attr = 1 if _zlib_is_text(data) else 0
         else:
             payload = data
+            internal_attr = 0
 
         header_offset = len(out)
         if idx == 0:
@@ -343,16 +389,17 @@ def write_tns(path: str, members: List[Tuple[str, object]], tiversion: int = 0x0
         struct.pack_into("<III", out, crc_at,
                          zlib.crc32(data) & 0xFFFFFFFF, len(payload), len(data))
         central.append((nb, method, zlib.crc32(data) & 0xFFFFFFFF,
-                        len(payload), len(data), header_offset))
+                        len(payload), len(data), header_offset,
+                        internal_attr))
         blobs.append(data)
 
     cd_offset = len(out)
-    for nb, method, crc, csize, usize, off in central:
+    for nb, method, crc, csize, usize, off, iattr in central:
         out += _CENTRAL_MAGIC
         out += struct.pack("<HHHH", 0, 20, 0, method)
         out += struct.pack("<I", _dos_date())
         out += struct.pack("<III", crc, csize, usize)
-        out += struct.pack("<HHHHH", len(nb), 0, 0, 0, 0)
+        out += struct.pack("<HHHHH", len(nb), 0, 0, 0, iattr)
         out += struct.pack("<I", 0)
         out += struct.pack("<I", off)
         out += nb
@@ -425,27 +472,25 @@ def _cdata(text: str) -> str:
     return "<![CDATA[" + text.replace("]]>", "]]]]><![CDATA[>") + "]]>"
 
 
-def build_script_problem(lua_source: str) -> str:
-    """A ProblemN.xml holding one Lua (TI.ScriptApp) page."""
-    return (PROB_OPEN +
-            '<wdgt xmlns:sc="urn:TI.ScriptApp" type="TI.ScriptApp" ver="1.0">'
-            "<sc:mFlags>0</sc:mFlags>"
-            "<sc:value>-1</sc:value>"
-            '<sc:script version="512" id="0">' + _cdata(lua_source) +
-            "</sc:script>"
-            "</wdgt>" + PROB_CLOSE)
+def build_script_problem(lua_source: str) -> bytes:
+    """A packed ProblemN.xml holding one Lua (TI.ScriptApp) page.
+
+    Returns the already-packed bytes rather than XML text: the handheld does
+    not reliably accept a plain-ASCII rewrite of TI's tokenised strings, so
+    the page is assembled from Luna's verified header and footer with only
+    the script substituted.
+    """
+    from ._headers import LUA_FOOTER, LUA_HEADER
+    body = lua_source.encode("utf-8").replace(b"]]>", b"]]]]><![CDATA[>")
+    return LUA_HEADER + body + LUA_FOOTER
 
 
-def build_python_problem(script_name: str) -> str:
-    """A ProblemN.xml pointing at a bundled .py file (CX II Python editor)."""
-    return (PROB_OPEN +
-            '<wdgt xmlns:py="urn:TI.PythonEditor" type="TI.PythonEditor" '
-            'ver="1.0">'
-            "<py:data><py:name>" + script_name + "</py:name>"
-            "<py:dirf>-10000000</py:dirf></py:data>"
-            "<py:mFlags>1024</py:mFlags>"
-            "<py:value>10</py:value>"
-            "</wdgt>" + PROB_CLOSE)
+def build_python_problem(script_name: str) -> bytes:
+    """A packed ProblemN.xml pointing at a bundled .py file."""
+    from ._headers import PY_FOOTER, PY_HEADER
+    if len(script_name) > 240:
+        raise ValueError("Python script names are limited to 240 characters")
+    return PY_HEADER + script_name.encode("utf-8") + PY_FOOTER
 
 
 def write_lua_tns(path: str, lua_source: str) -> None:
