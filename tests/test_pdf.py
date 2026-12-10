@@ -72,6 +72,37 @@ class TestLineGrouping(unittest.TestCase):
         lines = _group_lines(chars, [])
         self.assertEqual(lines[0]["x0"], 66.0)
 
+    def test_superscript_folds_into_its_base_line(self):
+        base = _line(["x = a + b"], 54.0, 100.0)
+        sup = [_ch("2", 59.5, 96.0, size=9.0, width=4.0)]
+        lines = _group_lines(base + sup, [])
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["text"], "x^2 = a + b")
+
+    def test_multi_character_superscript_is_bracketed(self):
+        base = _line(["value of x"], 54.0, 100.0)
+        sup = [_ch("n", 114.0, 96.0, size=9.0, width=4.0),
+               _ch("+", 118.0, 96.0, size=9.0, width=4.0),
+               _ch("1", 122.0, 96.0, size=9.0, width=4.0)]
+        lines = _group_lines(base + sup, [])
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["text"], "value of x^(n+1)")
+
+    def test_subscript_folds_as_an_underscore(self):
+        base = _line(["lim a"], 54.0, 100.0)
+        sub = [_ch("n", 84.0, 108.0, size=9.0, width=4.0)]
+        lines = _group_lines(base + sub, [])
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["text"], "lim a_n")
+
+    def test_small_text_far_from_the_baseline_stays_its_own_line(self):
+        # a genuinely smaller note, not a script: it must not be swallowed
+        base = _line(["body text here"], 54.0, 100.0)
+        note = _line(["a smaller note"], 54.0, 130.0, size=9.0)
+        lines = _group_lines(base + note, [])
+        self.assertEqual([l["text"] for l in lines],
+                         ["body text here", "a smaller note"])
+
     def test_body_size_is_the_commonest(self):
         lines = [{"size": 16.5, "text": "Heading"},
                  {"size": 12.0, "text": "a much longer body line here"},
