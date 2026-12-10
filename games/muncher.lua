@@ -54,13 +54,44 @@ local MAZE = {
 local COLS, ROWS = #MAZE[1], #MAZE
 local TILE = 7
 local TUNNEL_ROW = 15              -- the row that wraps left to right
-local TICK = 0.06
+local TICK = 0.10              -- comfortably above the handheld's ~0.02 s floor
 
--- movement is in hundredths of a tile per tick
+-- Movement is in hundredths of a tile per tick, so 30 means a tile every
+-- 3.33 ticks -- about three tiles a second, which is steerable.  The player
+-- scales all of it with + and - , because how fast is too fast is a matter
+-- of taste and of how quickly a given handheld actually redraws.
 local SPEED = {
-    pac = 40, pacEating = 34,
-    ghost = 36, tunnel = 22, frightened = 23, eyes = 90,
+    pac = 30, pacEating = 26,
+    ghost = 27, tunnel = 17, frightened = 17, eyes = 70,
 }
+local SPEED_STEPS = {0.5, 0.65, 0.8, 1.0, 1.25, 1.6}
+local SPEED_NAMES = {"slowest", "slower", "slow", "normal", "fast", "fastest"}
+local speedIdx = 3             -- start slow: it is easy to wind it up in play
+
+-- Pace everything by the clock rather than by counting ticks, so the game
+-- runs at the same speed whether or not the timer fires exactly when asked.
+-- The counter is only accurate to about 20 ms and rolls over at 2^32, and the
+-- emulator hands back a negative absolute time, so this stays defensive and
+-- falls back to one tick's worth whenever the reading looks wrong.
+local hasClock = (type(timer) == "table"
+                  and type(timer.getMilliSecCounter) == "function")
+local lastMs = nil
+
+local function elapsed()
+    local mul = SPEED_STEPS[speedIdx]
+    if not hasClock then return mul end
+    local ok, ms = pcall(timer.getMilliSecCounter)
+    if not ok or type(ms) ~= "number" then return mul end
+    if ms < 0 then ms = ms + 2147483648 end
+    if lastMs == nil then lastMs = ms; return mul end
+    local d = ms - lastMs
+    lastMs = ms
+    if d <= 0 then return mul end                 -- rolled over, or no change
+    local scale = d / (TICK * 1000)
+    if scale < 0.25 then scale = 0.25 end
+    if scale > 4 then scale = 4 end
+    return mul * scale
+end
 
 local DIRS = {
     up    = {dx =  0, dy = -1},
@@ -332,7 +363,7 @@ local function arrivePac()
     end
 end
 
-local function stepPac()
+local function stepPac(scale)
     if pac.nc == pac.c and pac.nr == pac.r then
         arrivePac()                                     -- stalled: re-ask
         return
@@ -340,7 +371,7 @@ local function stepPac()
     local sp = SPEED.pac
     local here = grid[pac.r][wrap(pac.c)]
     if here == "." or here == "o" then sp = SPEED.pacEating end
-    pac.prog = pac.prog + sp
+    pac.prog = pac.prog + sp * scale
     if pac.prog >= 100 then
         pac.prog = pac.prog - 100
         pac.c, pac.r = pac.nc, pac.nr
@@ -348,7 +379,7 @@ local function stepPac()
     end
 end
 
-local function stepGhost(i, g)
+local function stepGhost(i, g, scale)
     if g.mode == "house" then
         if dotsEaten >= g.spec.release then g.mode = "leaving" end
         return
@@ -356,7 +387,7 @@ local function stepGhost(i, g)
     if g.mode == "leaving" then
         -- rise out through the door, then join the maze
         if g.r > houseDoor.r - 1 then
-            g.prog = g.prog + SPEED.ghost
+            g.prog = g.prog + SPEED.ghost * scale
             if g.prog >= 100 then
                 g.prog = g.prog - 100
                 if g.c ~= houseDoor.c then
@@ -373,7 +404,7 @@ local function stepGhost(i, g)
     end
 
     if g.nc == g.c and g.nr == g.r then setTarget(g, chooseGhostDir(i, g)) end
-    g.prog = g.prog + ghostSpeed(g)
+    g.prog = g.prog + ghostSpeed(g) * scale
     if g.prog >= 100 then
         g.prog = g.prog - 100
         g.c, g.r = g.nc, g.nr
@@ -408,11 +439,12 @@ end
 
 function on.timer()
     flashTick = flashTick + 1
+    local scale = elapsed()
     if state == "play" then
         if frightLeft > 0 then
-            frightLeft = frightLeft - 1
+            frightLeft = frightLeft - scale
         else
-            modeLeft = modeLeft - 1
+            modeLeft = modeLeft - scale
             if modeLeft <= 0 and modeIdx <= #SCHEDULE then
                 modeIdx = modeIdx + 1
                 local nxt = SCHEDULE[modeIdx]
@@ -426,14 +458,14 @@ function on.timer()
             end
         end
         if fruit then
-            fruit.left = fruit.left - 1
+            fruit.left = fruit.left - scale
             if fruit.left <= 0 then fruit = nil end
         end
 
-        stepPac()
+        stepPac(scale)
         checkCaught()
         if state == "play" then
-            for i = 1, #ghosts do stepGhost(i, ghosts[i]) end
+            for i = 1, #ghosts do stepGhost(i, ghosts[i], scale) end
             checkCaught()
         end
         if state == "play" and dotsLeft <= 0 then
@@ -573,6 +605,10 @@ function on.paint(gc)
     gc:drawString("BEST", 3, oy() + 30, "top")
     gc:drawString(tostring(best), 3, oy() + 39, "top")
     gc:drawString(scattering() and "scatter" or "chase", 3, oy() + 58, "top")
+    gc:setColorRGB(200, 200, 150)
+    gc:drawString("SPEED", 3, oy() + 76, "top")
+    gc:drawString(SPEED_NAMES[speedIdx], 3, oy() + 85, "top")
+    gc:drawString("+ / -", 3, oy() + 97, "top")
 
     local rx = ox() + COLS * TILE + 6
     gc:setFont("sansserif", "b", 8)
@@ -587,7 +623,7 @@ function on.paint(gc)
     gc:drawString("P=pause", rx - 2, oy() + ROWS * TILE - 10, "top")
 
     if state == "ready" then
-        banner(gc, "READY", "press Enter")
+        banner(gc, "READY", "Enter to start, +/- speed")
     elseif state == "paused" then
         banner(gc, "Paused", "P to carry on")
     elseif state == "dead" then
@@ -634,6 +670,10 @@ function on.charIn(ch)
     elseif ch == "8" then steer("up")
     elseif ch == "2" then steer("down")
     elseif ch == "5" then on.enterKey()
+    elseif ch == "+" or ch == "=" then
+        if speedIdx < #SPEED_STEPS then speedIdx = speedIdx + 1 end
+    elseif ch == "-" then
+        if speedIdx > 1 then speedIdx = speedIdx - 1 end
     end
     platform.window:invalidate()
 end

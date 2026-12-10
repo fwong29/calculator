@@ -9,7 +9,57 @@
 
 local COLS, ROWS = 10, 18
 local TILE = 12
-local TICK = 0.08
+local TICK = 0.10              -- comfortably above the handheld's ~0.02 s floor
+
+local SPEED_STEPS = {0.5, 0.65, 0.8, 1.0, 1.3, 1.7}
+local SPEED_NAMES = {"slowest", "slower", "slow", "normal", "fast", "fastest"}
+local speedIdx = 3             -- start slow; + and - change it in play
+
+-- The handheld repeats a held key, and there is no key-release event to tell
+-- us when to stop, so a single long press used to fling a piece across the
+-- well.  These gaps are the least time that must pass before another move of
+-- the same kind is accepted, in milliseconds.
+local GAP_MOVE, GAP_ROT, GAP_SOFT = 95, 140, 70
+
+-- Pace by the clock rather than by counting ticks, so the fall speed does not
+-- depend on the timer firing exactly when asked.  The counter is accurate to
+-- only about 20 ms and rolls over at 2^32, and the emulator returns a negative
+-- absolute time, so every reading is treated as suspect.
+local hasClock = (type(timer) == "table"
+                  and type(timer.getMilliSecCounter) == "function")
+local lastMs, tickCount = nil, 0
+
+local function nowMs()
+    if hasClock then
+        local ok, ms = pcall(timer.getMilliSecCounter)
+        if ok and type(ms) == "number" then
+            if ms < 0 then ms = ms + 2147483648 end
+            return ms
+        end
+    end
+    return tickCount * TICK * 1000
+end
+
+local function elapsed()
+    local mul = SPEED_STEPS[speedIdx]
+    if not hasClock then return mul end
+    local ms = nowMs()
+    if lastMs == nil then lastMs = ms; return mul end
+    local d = ms - lastMs
+    lastMs = ms
+    if d <= 0 then return mul end
+    local scale = d / (TICK * 1000)
+    if scale < 0.25 then scale = 0.25 end
+    if scale > 4 then scale = 4 end
+    return mul * scale
+end
+
+local lastMove, lastRot, lastSoft = -9999, -9999, -9999
+local function gate(stamp, gap)
+    local t = nowMs()
+    if t - stamp < gap then return nil end
+    return t
+end
 
 local SHAPES = {
     {name = "I", rgb = { 80, 210, 230}, grid = {"....", "XXXX", "....", "...."}},
@@ -110,8 +160,9 @@ local function clearLines()
     return cleared
 end
 
+-- ticks of fall per row at speed 1.0: a row every 1.3 s on level one
 local function gravityTicks()
-    local n = 11 - level
+    local n = 13 - level
     if n < 2 then n = 2 end
     return n
 end
@@ -167,9 +218,11 @@ local function dropOne()
 end
 
 function on.timer()
+    tickCount = tickCount + 1
+    local scale = elapsed()
     if state == "play" then
         tick = tick + 1
-        gravity = gravity + 1
+        gravity = gravity + scale
         if gravity >= gravityTicks() then
             gravity = 0
             dropOne()
@@ -250,9 +303,12 @@ function on.paint(gc)
     end
     gc:setColorRGB(150, 150, 170)
     gc:setFont("sansserif", "r", 7)
-    gc:drawString("up turns", px, y0 + 132, "top")
-    gc:drawString("enter slams", px, y0 + 144, "top")
-    gc:drawString("P pauses", px, y0 + 156, "top")
+    gc:drawString("up turns", px, y0 + 120, "top")
+    gc:drawString("enter slams", px, y0 + 130, "top")
+    gc:drawString("P pauses", px, y0 + 140, "top")
+    gc:setColorRGB(200, 200, 150)
+    gc:drawString("speed " .. SPEED_NAMES[speedIdx], px, y0 + 155, "top")
+    gc:drawString("+ / - to change", px, y0 + 165, "top")
 
     if state ~= "play" then
         gc:setColorRGB(0, 0, 0)
@@ -270,12 +326,28 @@ function on.paint(gc)
     end
 end
 
-function on.arrowLeft()  tryMove(-1, 0); platform.window:invalidate() end
-function on.arrowRight() tryMove(1, 0);  platform.window:invalidate() end
-function on.arrowUp()    tryRotate();    platform.window:invalidate() end
+function on.arrowLeft()
+    local t = gate(lastMove, GAP_MOVE)
+    if t then lastMove = t; tryMove(-1, 0) end
+    platform.window:invalidate()
+end
+
+function on.arrowRight()
+    local t = gate(lastMove, GAP_MOVE)
+    if t then lastMove = t; tryMove(1, 0) end
+    platform.window:invalidate()
+end
+
+function on.arrowUp()
+    local t = gate(lastRot, GAP_ROT)
+    if t then lastRot = t; tryRotate() end
+    platform.window:invalidate()
+end
 
 function on.arrowDown()
-    if state == "play" then
+    local t = gate(lastSoft, GAP_SOFT)
+    if t and state == "play" then
+        lastSoft = t
         if tryMove(0, 1) then score = score + 1 else settle() end
         gravity = 0
     end
@@ -311,6 +383,10 @@ function on.charIn(ch)
     elseif ch == "8" then on.arrowUp()
     elseif ch == "2" then on.arrowDown()
     elseif ch == "5" then on.enterKey()
+    elseif ch == "+" or ch == "=" then
+        if speedIdx < #SPEED_STEPS then speedIdx = speedIdx + 1 end
+    elseif ch == "-" then
+        if speedIdx > 1 then speedIdx = speedIdx - 1 end
     end
     platform.window:invalidate()
 end
