@@ -10,7 +10,7 @@ notes.docx ──► equations pulled out of Word (OMML)
    .md           ├─► rewritten in TI-Nspire syntax:  ∫(x^2,x,0,1)
    .txt          │
                  ├─► notes.tns   a document you copy straight to the handheld
-                 ├─► notes.txt   paste-ready text, for real Math Boxes
+                 ├─► notes.nspire.txt  paste-ready text, for real Math Boxes
                  └─► notes.report.md   what converted, what to check
 ```
 
@@ -35,14 +35,51 @@ Or without the Makefile:
 python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 ```
 
-## Use it
+## Where does the text go?
+
+Nowhere in particular — there is no upload folder. You keep your notes wherever
+you like and name the file when you run the command. Three ways:
+
+**1. A Word document you already have.** Point at it:
 
 ```bash
 python3 -m nspiremath convert ~/Desktop/calc-notes.docx
 ```
 
-That writes `calc-notes.tns`, `calc-notes.txt` and `calc-notes.report.md`
-next to the input. Read the report before you trust the output.
+**2. Text you type yourself.** Make a plain text file anywhere — TextEdit
+(*Format ▸ Make Plain Text*), VS Code, anything — and point at that:
+
+```bash
+python3 -m nspiremath convert ~/Desktop/mynotes.txt
+```
+
+One expression per line, prose on its own lines. The tool works out which
+lines are mathematics and which are words, so you can mix them freely:
+
+```
+Integrals I keep forgetting
+\int_0^1 x^2 dx
+\sum_{n=1}^{\infty} \frac{1}{n^2}
+Remember to check the bounds before substituting.
+```
+
+**3. Straight from the clipboard**, if you just want to convert something
+quickly. Copy the text, then:
+
+```bash
+pbpaste | python3 -m nspiremath convert -
+```
+
+That writes `notes.tns` into whatever folder you are currently in.
+
+## Use it
+
+In cases 1 and 2 the output lands **next to your input file**, keeping its
+name: `calc-notes.docx` gives you `calc-notes.tns`, `calc-notes.nspire.txt`
+and `calc-notes.report.md`. Your original is never modified. Add `-o
+~/Desktop/out` to put them somewhere else.
+
+Read the report before you trust the output.
 
 One-off expressions, to check how something converts:
 
@@ -98,12 +135,12 @@ enter. If you want maths the calculator will actually *evaluate*, use the
 1. Open TI-Nspire software (Route 2) and make a new document with a **Notes**
    page.
 2. Copy a line from the `-- expressions only --` section at the bottom of
-   `notes.txt`.
+   `notes.nspire.txt`.
 3. In the Notes page press **ctrl+M** to insert a Math Box and paste into it.
 4. Repeat, save, and transfer as in Route 2.
 
 This is more work, but every expression becomes live maths. The expression
-list at the end of the `.txt` exists precisely for this.
+list at the end of the `.nspire.txt` exists precisely for this.
 
 ## Using it on the calculator
 

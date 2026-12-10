@@ -9,7 +9,7 @@ import sys
 from . import __version__
 from .convert import (convert_blocks, emit_lua, emit_python, emit_report,
                       emit_text)
-from .extract import extract
+from .extract import extract, extract_text
 from .nspire import latex_to_nspire
 from .tns import (UndecodedMember, read_tns, write_lua_tns, write_python_tns)
 
@@ -33,57 +33,80 @@ def _title_from(path: str, given: str | None) -> str:
 
 
 def cmd_convert(a) -> int:
-    if not os.path.exists(a.input):
-        print("error: no such file: %s" % a.input, file=sys.stderr)
-        return 2
-    try:
-        blocks = extract(a.input, all_math=a.all_math)
-    except Exception as exc:
-        print("error: %s" % exc, file=sys.stderr)
-        return 1
+    from_stdin = a.input == "-"
+    if from_stdin:
+        src = sys.stdin.read()
+        if not src.strip():
+            print("error: nothing arrived on standard input", file=sys.stderr)
+            return 2
+        blocks = extract_text(src, is_text=True, all_math=a.all_math)
+    else:
+        if not os.path.exists(a.input):
+            print("error: no such file: %s" % a.input, file=sys.stderr)
+            return 2
+        try:
+            blocks = extract(a.input, all_math=a.all_math)
+        except Exception as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            return 1
     if not blocks:
         print("error: no content found in %s" % a.input, file=sys.stderr)
         return 1
 
-    title = _title_from(a.input, a.title)
+    title = a.title or ("Notes" if from_stdin
+                        else _title_from(a.input, None))
     res = convert_blocks(blocks, title=title, euler=a.euler,
                          imaginary=a.imaginary)
 
-    outdir = a.outdir or os.path.dirname(os.path.abspath(a.input))
+    if from_stdin:
+        outdir = a.outdir or os.getcwd()
+    else:
+        outdir = a.outdir or os.path.dirname(os.path.abspath(a.input))
     os.makedirs(outdir, exist_ok=True)
-    stem = a.name or os.path.splitext(os.path.basename(a.input))[0]
+    stem = a.name or ("notes" if from_stdin
+                      else os.path.splitext(os.path.basename(a.input))[0])
     stem = "".join(c for c in stem if c.isalnum() or c in "-_ ").strip() or "notes"
 
     emit = a.emit if isinstance(a.emit, list) else _emit_list(a.emit)
     emits = EMITS if "all" in emit else tuple(emit)
     written = []
+    label = "(standard input)" if from_stdin else a.input
+    src_real = None if from_stdin else os.path.realpath(a.input)
+
+    def target(suffix: str) -> str:
+        path = os.path.join(outdir, stem + suffix)
+        if src_real is not None and os.path.realpath(path) == src_real:
+            raise SystemExit(
+                "error: writing %s would overwrite the input file; "
+                "pass -n/--name or -o/--outdir" % path)
+        return path
 
     if "tns" in emits:
-        p = os.path.join(outdir, stem + ".tns")
+        p = target(".tns")
         if a.python_page:
             write_python_tns(p, stem[:30] + ".py", emit_python(res))
         else:
             write_lua_tns(p, emit_lua(res))
         written.append(p)
     if "text" in emits:
-        p = os.path.join(outdir, stem + ".txt")
+        p = target(".nspire.txt")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(emit_text(res))
         written.append(p)
     if "python" in emits:
-        p = os.path.join(outdir, stem + ".py")
+        p = target(".py")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(emit_python(res))
         written.append(p)
     if "report" in emits:
-        p = os.path.join(outdir, stem + ".report.md")
+        p = target(".report.md")
         with open(p, "w", encoding="utf-8") as fh:
-            fh.write(emit_report(res, a.input))
+            fh.write(emit_report(res, label))
         written.append(p)
 
     n_expr = len(res.expressions)
     n_warn = len({w for _, w in res.warnings})
-    print("%s: %d line(s), %d expression(s)" % (a.input, len(res.lines), n_expr))
+    print("%s: %d line(s), %d expression(s)" % (label, len(res.lines), n_expr))
     for p in written:
         print("  wrote %s" % p)
     if n_warn:
@@ -149,7 +172,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("convert", help="convert a document")
-    c.add_argument("input", help=".docx, .tex, .md or .txt")
+    c.add_argument("input",
+                   help=".docx, .tex, .md or .txt -- or '-' to read the text "
+                        "from standard input (e.g. pbpaste | ... convert -)")
     c.add_argument("-o", "--outdir", help="where to write output")
     c.add_argument("-n", "--name", help="base name for the output files")
     c.add_argument("-t", "--title", help="title shown on the calculator")

@@ -115,12 +115,50 @@ class TestCliEndToEnd(unittest.TestCase):
             from nspiremath.cli import main
             rc = main(["convert", src, "-o", d, "--emit", "all"])
             self.assertEqual(rc, 0)
-            for ext in (".tns", ".txt", ".py", ".report.md"):
+            for ext in (".tns", ".nspire.txt", ".py", ".report.md"):
                 self.assertTrue(os.path.exists(os.path.join(d, "notes" + ext)),
                                 ext)
             from nspiremath.tns import read_tns
             members = read_tns(os.path.join(d, "notes.tns"))
             self.assertIn("\u222b(x^2,x,0,1)", members["Problem1.xml"])
+
+    def test_does_not_overwrite_a_txt_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "mynotes.txt")
+            original = "\\int_0^1 x^2 dx\n"
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(original)
+            from nspiremath.cli import main
+            self.assertEqual(main(["convert", src, "-o", d, "--emit", "all"]), 0)
+            with open(src, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), original)
+            self.assertTrue(os.path.exists(
+                os.path.join(d, "mynotes.nspire.txt")))
+
+    def test_refuses_to_clobber_the_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "x.tns")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("\\sqrt{2}\n")
+            from nspiremath.cli import main
+            with self.assertRaises(SystemExit):
+                main(["convert", src, "-o", d, "-n", "x", "--emit", "tns"])
+
+    def test_stdin_input(self):
+        import io
+        from nspiremath.cli import main
+        with tempfile.TemporaryDirectory() as d:
+            old = sys.stdin
+            sys.stdin = io.StringIO("\\int_0^1 x^2 dx\nplain words\n")
+            try:
+                rc = main(["convert", "-", "-o", d, "--emit", "tns,text"])
+            finally:
+                sys.stdin = old
+            self.assertEqual(rc, 0)
+            self.assertTrue(os.path.exists(os.path.join(d, "notes.tns")))
+            with open(os.path.join(d, "notes.nspire.txt"),
+                      encoding="utf-8") as fh:
+                self.assertIn("\u222b(x^2,x,0,1)", fh.read())
 
     def test_expr_command(self):
         from nspiremath.cli import main
