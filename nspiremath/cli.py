@@ -173,7 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("convert", help="convert a document")
     c.add_argument("input",
-                   help=".docx, .tex, .md or .txt -- or '-' to read the text "
+                   help=".docx, .pdf, .tex, .md or .txt -- or '-' to read the text "
                         "from standard input (e.g. pbpaste | ... convert -)")
     c.add_argument("-o", "--outdir", help="where to write output")
     c.add_argument("-n", "--name", help="base name for the output files")

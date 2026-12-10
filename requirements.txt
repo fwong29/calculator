@@ -2,3 +2,5 @@
 lxml>=4.9
 # 3DES, used by the .tns container encryption
 cryptography>=41
+# Reading PDFs (text layer, headings and tables)
+pdfplumber>=0.10

@@ -6,6 +6,7 @@ powers, roots and Greek letters intact.
 
 ```
 notes.docx ──► equations pulled out of Word (OMML)
+   .pdf          │   text layer read, headings/bullets/tables kept
    .tex          │
    .md           ├─► rewritten in TI-Nspire syntax:  ∫(x^2,x,0,1)
    .txt          │
@@ -40,11 +41,16 @@ python3 -m venv .venv && source .venv/bin/activate && pip install -r requirement
 Nowhere in particular — there is no upload folder. You keep your notes wherever
 you like and name the file when you run the command. Three ways:
 
-**1. A Word document you already have.** Point at it:
+**1. A Word document or PDF you already have.** Point at it:
 
 ```bash
 python3 -m nspiremath convert ~/Desktop/calc-notes.docx
+python3 -m nspiremath convert ~/Desktop/study-guide.pdf
 ```
+
+A PDF needs a text layer — anything exported from Word, Google Docs, LaTeX
+or a browser has one. A scan or a photo of a page does not, and you will get
+a clear error rather than an empty document.
 
 **2. Text you type yourself.** Make a plain text file anywhere — TextEdit
 (*Format ▸ Make Plain Text*), VS Code, anything — and point at that:
@@ -179,6 +185,18 @@ Word equations go through the same path: the `.docx` is unzipped, Word's
 OMML equation markup is turned into LaTeX, and that is converted as above.
 Prose around an inline equation is kept, so a sentence reads normally.
 
+**PDFs are treated as reading material**, not as expressions to evaluate.
+A study guide or revision sheet usually already writes its maths in compact
+notation (`∫√(1 + (dy/dx)²) dx`), so that text is kept as it stands —
+converting it would risk mangling it. What the reader does do is recover the
+structure: headings are found by font size, a wrapped line is rejoined to
+the one above it by measuring the vertical gap, bullets keep their markers,
+and tables are flattened to one `label: rule` line each so they fit a narrow
+screen. Characters the handheld's font lacks — superscript `ᵖ`, subscript
+`ₙ`, `½`, curly quotes, the typographic minus — are rewritten as `^p`, `_n`,
+`1/2`, `'` and `-`. Glyphs it does have (`∫ ∑ √ π θ ∞ ≤ ≥ ≠ ± ·` and Greek)
+are left alone.
+
 ## What it cannot do, and will tell you about
 
 The report lists everything it was unsure of. The recurring ones:
@@ -195,6 +213,7 @@ The report lists everything it was unsure of. The recurring ones:
   at a relation, so `\sum a_n = b` is `∑(...)=b` and not a sum of `a_n = b`.
   Bracket the integrand if you mean something else.
 - **Legacy `.doc`.** Not supported; re-save as `.docx` in Word.
+- **Scanned PDFs.** No text layer means nothing to read; OCR it first.
 - **Set notation, logic symbols** (`∪`, `∈`, `∀`, …) pass through as glyphs
   with a warning, since the Nspire has no operators for them.
 
@@ -239,7 +258,7 @@ inverse.
 make test
 ```
 
-44 tests. They cover the expression conversion table, the `.tns` packing
+61 tests. They cover the expression conversion table, the `.tns` packing
 and container round-trip, Unicode preservation (including characters outside
 the BMP), and extraction from a real Word `.docx` built by
 `examples/make_sample_docx.py`.
@@ -273,7 +292,9 @@ nspiremath/
   latexparse.py  LaTeX tokeniser and parser → AST
   nspire.py      AST → TI-Nspire syntax, with precedence and warnings
   omml.py        Word equation markup (OMML) → LaTeX
-  extract.py     .docx / .tex / .md / .txt → blocks of prose and maths
+  pdf.py         PDF text layer → headings, bullets and tables
+  textnorm.py    fold typographic Unicode into displayable forms
+  extract.py     .docx / .pdf / .tex / .md / .txt → blocks of prose and maths
   convert.py     blocks → the four output shapes
   tns.py         .tns container: pack, encrypt, write, read
   viewer.lua     the notes viewer that runs on the calculator

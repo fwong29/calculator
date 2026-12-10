@@ -174,6 +174,9 @@ def _collapse(blocks: List[Block]) -> List[Block]:
 
 def extract(path: str, all_math: bool = False) -> List[Block]:
     ext = os.path.splitext(path)[1].lower()
+    if ext == ".pdf":
+        from .pdf import extract_pdf
+        return extract_pdf(path, all_math=all_math)
     if ext == ".docx":
         return extract_docx(path)
     if ext in (".doc",):
